@@ -1,5 +1,10 @@
 #!/bin/sh /etc/rc.common
 # Copyright (C) 2026 OpenWrt.org
+#
+# Owned by the headscale daemon package (NOT luci-app-headscale, which used
+# to ship a duplicate and broke apk installs with "trying to overwrite
+# etc/init.d/headscale"). luci-app-headscale only manages UCI and calls the
+# standard service verbs via its rpcd plugin.
 
 START=90
 STOP=10
@@ -8,6 +13,7 @@ USE_PROCD=1
 PROG=/usr/bin/headscale
 CONF_SCRIPT=/usr/share/headscale/headscale.sh
 CONF_FILE=/var/etc/headscale/config.yaml
+LOG_FILE=/var/log/headscale/headscale.log
 
 start_service() {
 	local enabled
@@ -24,10 +30,20 @@ start_service() {
 
 	[ -f "$CONF_FILE" ] || return 1
 
+	# Persistent daemon log for the luci-app-headscale "Log" page. Headscale
+	# only writes to stdout/stderr and the syslog ring buffer (logd) is small
+	# and gets flooded by other daemons, so redirect the daemon output into a
+	# dedicated file which rpcd get_log() reads as its primary source.
+	mkdir -p "${LOG_FILE%/*}"
+	# /var is tmpfs: cap the file on every start (keep the newest 256 KiB
+	# once it grew past 512 KiB) so long uptimes cannot exhaust RAM.
+	if [ -f "$LOG_FILE" ] && [ "$(wc -c < "$LOG_FILE")" -gt 524288 ]; then
+		tail -c 262144 "$LOG_FILE" > "$LOG_FILE.tmp" && mv "$LOG_FILE.tmp" "$LOG_FILE"
+	fi
+
 	procd_open_instance headscale
-	procd_set_param command "$PROG" serve -c "$CONF_FILE"
+	procd_set_param command /bin/sh -c "exec '$PROG' serve -c '$CONF_FILE' >> '$LOG_FILE' 2>&1"
 	procd_set_param respawn 3600 5 0
-	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_set_param file /etc/config/headscale
 	procd_set_param limits core="unlimited"
@@ -39,6 +55,25 @@ service_triggers() {
 }
 
 reload_service() {
+	# Staging options of luci-app-headscale: the standard "uci apply" flow
+	# commits these temporary options (_acl_content, _users_pending,
+	# _preauthkeys_pending) into the base config. Delete them here (the
+	# reload is triggered right after the apply commit) so
+	# /etc/config/headscale stays clean; the commit below also consumes the
+	# pending delta entries. Deleting them is a no-op when the LuCI app is
+	# not installed.
+	uci -q delete headscale.server._acl_content
+	uci -q delete headscale.server._users_pending
+	uci -q delete headscale.server._preauthkeys_pending
+
+	# Legacy per-item staging options from earlier releases
+	# (_add_user_*, _del_user_*, _add_key_*, _del_key_*).
+	for opt in $(uci -q show headscale.server 2>/dev/null | awk -F. '/^headscale\.server\._(add|del)_(user|key)_/ { split($3, a, "="); print a[1] }'); do
+		uci -q delete headscale.server."$opt"
+	done
+
+	uci -q commit headscale
+
 	stop
 	start
 }
