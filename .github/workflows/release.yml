@@ -46,29 +46,21 @@ jobs:
           # OpenWrt 24.10 (.ipk)
           - label: x86_64-24.10-ipk
             arch: x86-64-openwrt-24.10
-            pkg_ext: ipk
           - label: aarch64_generic-24.10-ipk
             arch: armsr-armv8-openwrt-24.10
-            pkg_ext: ipk
           - label: aarch64_cortex-a53-24.10-ipk
             arch: mediatek-filogic-openwrt-24.10
-            pkg_ext: ipk
           - label: mipsel_24kc-24.10-ipk
             arch: ramips-mt7621-openwrt-24.10
-            pkg_ext: ipk
           # OpenWrt 25.12 / master (.apk)
           - label: x86_64-25.12-apk
             arch: x86-64-openwrt-25.12
-            pkg_ext: apk
           - label: aarch64_generic-25.12-apk
             arch: armsr-armv8-openwrt-25.12
-            pkg_ext: apk
           - label: aarch64_cortex-a53-snapshot-apk
             arch: mediatek-filogic-master
-            pkg_ext: apk
           - label: mipsel_24kc-snapshot-apk
             arch: ramips-mt7621-master
-            pkg_ext: apk
 
     steps:
       - name: Free runner disk space
@@ -82,20 +74,44 @@ jobs:
           fetch-depth: 0
 
       - name: Prepare build directories
-        run: mkdir -p artifacts
+        run: |
+          mkdir -p artifacts
+          sudo chown -R 1000:1000 feed artifacts
 
       - name: Build headscale via OpenWrt SDK
-        uses: openwrt/gh-action-sdk@main
-        env:
-          ARCH: ${{ matrix.arch }}
-          FEED_DIR: ${{ github.workspace }}/feed
-          ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
-          PACKAGES: headscale
-          NO_SHFMT_CHECK: '1'
-          V: 's'
+        run: |
+          docker run --rm \
+            -e SDK_ARCH="${{ matrix.arch }}" \
+            -v "${{ github.workspace }}/feed:/feed" \
+            -v "${{ github.workspace }}/artifacts:/artifacts" \
+            "ghcr.io/openwrt/sdk:${{ matrix.arch }}" \
+            bash -lc '
+              set -euo pipefail
+              [ ! -f setup.sh ] || bash setup.sh
+              sed -e "s,https://git.openwrt.org/feed/,https://github.com/openwrt/," \
+                  -e "s,https://git.openwrt.org/openwrt/,https://github.com/openwrt/," \
+                  -e "s,https://git.openwrt.org/project/,https://github.com/openwrt/," \
+                  feeds.conf.default > feeds.conf
+              echo "src-link custom /feed" >> feeds.conf
+              ./scripts/feeds update -a
+              if echo "$SDK_ARCH" | grep -q "24.10"; then
+                rm -rf feeds/packages/lang/golang
+                git clone --depth=1 --filter=blob:none --sparse -b openwrt-25.12 https://github.com/openwrt/packages.git /tmp/pkg25
+                git -C /tmp/pkg25 sparse-checkout set lang/golang
+                cp -a /tmp/pkg25/lang/golang feeds/packages/lang/golang
+                rm -rf /tmp/pkg25
+                ./scripts/feeds update -i
+              fi
+              ./scripts/feeds install -a -p custom
+              make defconfig
+              make package/headscale/download V=s
+              make package/headscale/compile V=s -j"$(nproc)"
+              mv bin /artifacts/
+            '
 
       - name: Collect built packages
         run: |
+          sudo chown -R "$(id -u):$(id -g)" artifacts
           mkdir -p dist
           find artifacts -type f \( -name "headscale*.ipk" -o -name "headscale*.apk" \) -exec cp -v {} dist/ \;
           ls -la dist/
