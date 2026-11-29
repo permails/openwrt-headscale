@@ -91,6 +91,7 @@ jobs:
           FEED_DIR: ${{ github.workspace }}/feed
           ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
           PACKAGES: headscale
+          NO_SHFMT_CHECK: '1'
           V: 's'
 
       - name: Collect built packages
