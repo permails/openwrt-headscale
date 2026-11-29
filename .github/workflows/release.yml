@@ -53,10 +53,13 @@ jobs:
           # OpenWrt 25.12 / master (.apk)
           - label: x86_64-25.12-apk
             arch: x86-64-openwrt-25.12
+            pkg_arch: x86_64
           - label: aarch64_generic-25.12-apk
             arch: armsr-armv8-openwrt-25.12
+            pkg_arch: aarch64_generic
           - label: aarch64_cortex-a53-snapshot-apk
             arch: mediatek-filogic-master
+            pkg_arch: aarch64_cortex-a53
 
     steps:
       - name: Free runner disk space
@@ -112,7 +115,11 @@ jobs:
       - name: Collect built packages
         run: |
           mkdir -p dist
-          find artifacts -type f \( -name "headscale*.ipk" -o -name "headscale*.apk" \) -exec cp -v {} dist/ \;
+          find artifacts -type f -name "headscale*.ipk" -exec cp -v {} dist/ \;
+          for f in $(find artifacts -type f -name "headscale*.apk"); do
+            base=$(basename "$f" .apk)
+            cp -v "$f" "dist/${base}-${{ matrix.pkg_arch }}.apk"
+          done
           ls -la dist/
 
       - name: Upload package artifacts
