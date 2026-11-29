@@ -50,8 +50,6 @@ jobs:
             arch: armsr-armv8-openwrt-24.10
           - label: aarch64_cortex-a53-24.10-ipk
             arch: mediatek-filogic-openwrt-24.10
-          - label: mipsel_24kc-24.10-ipk
-            arch: ramips-mt7621-openwrt-24.10
           # OpenWrt 25.12 / master (.apk)
           - label: x86_64-25.12-apk
             arch: x86-64-openwrt-25.12
@@ -59,8 +57,6 @@ jobs:
             arch: armsr-armv8-openwrt-25.12
           - label: aarch64_cortex-a53-snapshot-apk
             arch: mediatek-filogic-master
-          - label: mipsel_24kc-snapshot-apk
-            arch: ramips-mt7621-master
 
     steps:
       - name: Free runner disk space
