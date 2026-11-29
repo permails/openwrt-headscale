@@ -1,0 +1,139 @@
+name: Build & Release OpenWrt Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (leave empty to auto-read from Makefile, e.g. v0.29.2-r3)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            VER=$(sed -n 's/^PKG_VERSION:=//p' Makefile | head -n1 | tr -d '[:space:]')
+            REL=$(sed -n 's/^PKG_RELEASE:=//p' Makefile | head -n1 | tr -d '[:space:]')
+            TAG="v${VER}-r${REL}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
+  build:
+    name: Build (${{ matrix.label }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # OpenWrt 24.10 (.ipk)
+          - label: x86_64-24.10-ipk
+            arch: x86-64-openwrt-24.10
+            pkg_ext: ipk
+          - label: aarch64_generic-24.10-ipk
+            arch: armsr-armv8-openwrt-24.10
+            pkg_ext: ipk
+          - label: aarch64_cortex-a53-24.10-ipk
+            arch: mediatek-filogic-openwrt-24.10
+            pkg_ext: ipk
+          - label: mipsel_24kc-24.10-ipk
+            arch: ramips-mt7621-openwrt-24.10
+            pkg_ext: ipk
+          # OpenWrt 25.12 / master (.apk)
+          - label: x86_64-25.12-apk
+            arch: x86-64-openwrt-25.12
+            pkg_ext: apk
+          - label: aarch64_generic-25.12-apk
+            arch: armsr-armv8-openwrt-25.12
+            pkg_ext: apk
+          - label: aarch64_cortex-a53-snapshot-apk
+            arch: mediatek-filogic-master
+            pkg_ext: apk
+          - label: mipsel_24kc-snapshot-apk
+            arch: ramips-mt7621-master
+            pkg_ext: apk
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift || true
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          path: feed/headscale
+          fetch-depth: 0
+
+      - name: Prepare build directories
+        run: mkdir -p artifacts
+
+      - name: Build headscale via OpenWrt SDK
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: ${{ matrix.arch }}
+          FEED_DIR: ${{ github.workspace }}/feed
+          ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
+          PACKAGES: headscale
+          V: 's'
+
+      - name: Collect built packages
+        run: |
+          mkdir -p dist
+          find artifacts -type f \( -name "headscale*.ipk" -o -name "headscale*.apk" \) -exec cp -v {} dist/ \;
+          ls -la dist/
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: raw-artifacts
+
+      - name: Assemble release files and source archive
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          mkdir -p release-files
+          find raw-artifacts -type f \( -name "*.ipk" -o -name "*.apk" \) -exec cp -n {} release-files/ \;
+          git archive --format=tar.gz --prefix="openwrt-headscale-${TAG}/" -o "release-files/openwrt-headscale-${TAG}-src.tar.gz" HEAD
+          (cd release-files && sha256sum * > sha256sums.txt)
+          ls -lh release-files/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Release ${{ needs.prepare.outputs.tag }}
+          generate_release_notes: true
+          files: release-files/*
