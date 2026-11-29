@@ -492,24 +492,51 @@ generate_selfsigned_cert() {
 	[ -f "$cert" ] && [ -f "$key" ] && return 0
 
 	mkdir -p /etc/headscale
-	if command -v px5g >/dev/null 2>&1; then
-		px5g selfsigned -days 3650 -newkey rsa:2048 -keyout "$key" -out "$cert" -subj "/CN=Headscale-Server/O=OpenWrt" 2>/dev/null
-	elif command -v openssl >/dev/null 2>&1; then
+	if command -v openssl >/dev/null 2>&1; then
 		openssl req -x509 -nodes -days 3650 -newkey rsa:2048 -keyout "$key" -out "$cert" -subj "/CN=Headscale-Server/O=OpenWrt" 2>/dev/null
+	elif command -v px5g >/dev/null 2>&1; then
+		px5g selfsigned -pem -days 3650 -newkey rsa:2048 -keyout "$key" -out "$cert" -subj "/CN=Headscale-Server/O=OpenWrt" 2>/dev/null
 	fi
+}
+
+ensure_pem_tls_pair() {
+	local src_cert="$1"
+	local src_key="$2"
+	local out_cert="$CONF_DIR/tls.crt"
+	local out_key="$CONF_DIR/tls.key"
+
+	[ -f "$src_cert" ] && [ -f "$src_key" ] || return 1
+
+	if grep -q "BEGIN CERTIFICATE" "$src_cert" 2>/dev/null && grep -q "BEGIN " "$src_key" 2>/dev/null; then
+		tls_cert_path="$src_cert"
+		tls_key_path="$src_key"
+		return 0
+	fi
+
+	# OpenWrt uhttpd / px5g often stores DER binary certs; convert to PEM in tmpfs for Go crypto/tls
+	if command -v openssl >/dev/null 2>&1; then
+		if openssl x509 -inform DER -in "$src_cert" -out "$out_cert" 2>/dev/null && \
+		   { openssl pkey -inform DER -in "$src_key" -out "$out_key" 2>/dev/null || \
+		     openssl ec -inform DER -in "$src_key" -out "$out_key" 2>/dev/null || \
+		     openssl rsa -inform DER -in "$src_key" -out "$out_key" 2>/dev/null; }; then
+			chmod 600 "$out_key"
+			tls_cert_path="$out_cert"
+			tls_key_path="$out_key"
+			return 0
+		fi
+		rm -f "$out_cert" "$out_key"
+	fi
+	return 1
 }
 
 # Auto-detect uhttpd/system certificates if requested or if paths empty but HTTPS configured
 if [ "$use_system_cert" = "1" ] || ( echo "$server_url" | grep -q "^https://" && [ -z "$tls_cert_path" ] ); then
-	if [ -f "/etc/uhttpd.crt" ] && [ -f "/etc/uhttpd.key" ]; then
-		tls_cert_path="/etc/uhttpd.crt"
-		tls_key_path="/etc/uhttpd.key"
-	elif [ -f "/etc/ssl/uhttpd.crt" ] && [ -f "/etc/ssl/uhttpd.key" ]; then
-		tls_cert_path="/etc/ssl/uhttpd.crt"
-		tls_key_path="/etc/ssl/uhttpd.key"
-	elif [ -f "/etc/nginx/conf.d/_lan.crt" ] && [ -f "/etc/nginx/conf.d/_lan.key" ]; then
-		tls_cert_path="/etc/nginx/conf.d/_lan.crt"
-		tls_key_path="/etc/nginx/conf.d/_lan.key"
+	if ensure_pem_tls_pair "/etc/uhttpd.crt" "/etc/uhttpd.key"; then
+		:
+	elif ensure_pem_tls_pair "/etc/ssl/uhttpd.crt" "/etc/ssl/uhttpd.key"; then
+		:
+	elif ensure_pem_tls_pair "/etc/nginx/conf.d/_lan.crt" "/etc/nginx/conf.d/_lan.key"; then
+		:
 	else
 		generate_selfsigned_cert
 		if [ -f "/etc/headscale/tls.crt" ] && [ -f "/etc/headscale/tls.key" ]; then
@@ -517,6 +544,8 @@ if [ "$use_system_cert" = "1" ] || ( echo "$server_url" | grep -q "^https://" &&
 			tls_key_path="/etc/headscale/tls.key"
 		fi
 	fi
+elif [ -n "$tls_cert_path" ] && [ -n "$tls_key_path" ]; then
+	ensure_pem_tls_pair "$tls_cert_path" "$tls_key_path" || true
 fi
 
 # IP Prefixes
