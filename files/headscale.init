@@ -14,6 +14,40 @@ PROG=/usr/bin/headscale
 CONF_SCRIPT=/usr/share/headscale/headscale.sh
 CONF_FILE=/var/etc/headscale/config.yaml
 LOG_FILE=/var/log/headscale/headscale.log
+STATE_FILE=/var/run/headscale/storage.state
+SOCK_FILE=/var/run/headscale/headscale.sock
+
+extra_command "sync_db" "Sync RAM database to persistent storage"
+
+headscale_running() {
+	local pid
+	for pid in $(pidof headscale 2>/dev/null); do
+		if grep -qa "serve" "/proc/$pid/cmdline" 2>/dev/null; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+wait_headscale_stopped() {
+	local i=0
+	while [ "$i" -lt 50 ]; do
+		headscale_running || return 0
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+wait_headscale_socket() {
+	local i=0
+	while [ "$i" -lt 30 ]; do
+		[ -S "$SOCK_FILE" ] && headscale_running && return 0
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	return 0
+}
 
 start_service() {
 	local enabled
@@ -23,7 +57,7 @@ start_service() {
 
 	[ "$enabled" -eq 1 ] || return 0
 
-	# Generate config.yaml
+	# Generate config.yaml and prepare RAM DB if flash protection is active
 	if [ -x "$CONF_SCRIPT" ]; then
 		"$CONF_SCRIPT" || return 1
 	fi
@@ -50,29 +84,53 @@ start_service() {
 	procd_close_instance
 }
 
+service_stopped() {
+	local RUNTIME_MODE=""
+	[ -f "$STATE_FILE" ] && . "$STATE_FILE"
+	if [ "$RUNTIME_MODE" = "ram" ] && [ -x "$CONF_SCRIPT" ]; then
+		wait_headscale_stopped
+		"$CONF_SCRIPT" sync || true
+	fi
+}
+
+sync_db() {
+	local rc=0
+	[ -x "$CONF_SCRIPT" ] || return 1
+	"$CONF_SCRIPT" sync
+	rc=$?
+	if [ "$rc" -eq 2 ] && headscale_running; then
+		# Without sqlite3 CLI, WAL changes only checkpoint cleanly on daemon exit.
+		# Clean stop runs service_stopped() -> sync, then restart resumes from RAM DB.
+		stop
+		start
+		wait_headscale_socket
+		return 0
+	fi
+	return "$rc"
+}
+
 service_triggers() {
 	procd_add_reload_trigger "headscale"
 }
 
 reload_service() {
-	# Staging options of luci-app-headscale: the standard "uci apply" flow
-	# commits these temporary options (_acl_content, _users_pending,
-	# _preauthkeys_pending) into the base config. Delete them here (the
-	# reload is triggered right after the apply commit) so
-	# /etc/config/headscale stays clean; the commit below also consumes the
-	# pending delta entries. Deleting them is a no-op when the LuCI app is
-	# not installed.
-	uci -q delete headscale.server._acl_content
-	uci -q delete headscale.server._users_pending
-	uci -q delete headscale.server._preauthkeys_pending
+	local changed=0
+	local opt
 
-	# Legacy per-item staging options from earlier releases
-	# (_add_user_*, _del_user_*, _add_key_*, _del_key_*).
-	for opt in $(uci -q show headscale.server 2>/dev/null | awk -F. '/^headscale\.server\._(add|del)_(user|key)_/ { split($3, a, "="); print a[1] }'); do
-		uci -q delete headscale.server."$opt"
+	# Clean up legacy staging options only if they actually exist (avoids useless flash commits)
+	for opt in _acl_content _users_pending _preauthkeys_pending; do
+		if uci -q get "headscale.server.$opt" >/dev/null 2>&1; then
+			uci -q delete "headscale.server.$opt"
+			changed=1
+		fi
 	done
 
-	uci -q commit headscale
+	for opt in $(uci -q show headscale.server 2>/dev/null | awk -F. '/^headscale\.server\._(add|del)_(user|key)_/ { split($3, a, "="); print a[1] }'); do
+		uci -q delete "headscale.server.$opt"
+		changed=1
+	done
+
+	[ "$changed" -eq 1 ] && uci -q commit headscale
 
 	stop
 	start
