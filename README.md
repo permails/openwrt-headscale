@@ -50,7 +50,7 @@ Headscale continuously updates its SQLite database (`last_seen` node heartbeats,
 
 ## Supported Architectures
 
-- **Supported**: `x86_64`, `aarch64_generic`, `aarch64_cortex-a53` (OpenWrt 24.10 `.ipk` & OpenWrt 25.12+ `.apk` prebuilt in Releases).
+- **Supported**: `x86_64`, `aarch64_generic`, `aarch64_cortex-a53` (RPi 3), `aarch64_cortex-a72` (RPi 4 / `bcm2711`), `aarch64_cortex-a76` (RPi 5 / `bcm2712`) — OpenWrt 24.10 `.ipk` & OpenWrt 25.12+ `.apk` prebuilt in Releases.
 - **Not Supported (`mips` / `mipsel`, e.g., `mipsel_24kc` / MT7621)**: Upstream Headscale `0.29.x` relies on `modernc.org/libc` (pure-Go SQLite), which **does not support 32-bit `linux/mipsle`**. Devices based on `mips` / `mipsel` cannot compile or run this package.
 
 ---

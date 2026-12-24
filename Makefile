@@ -1,14 +1,15 @@
 #
-# Copyright (C) 2026 OpenWrt.org
+# Copyright (C) 2026 permails <logo@permails.com>
 #
-# This is free software, licensed under the BSD 3-Clause License.
+# This is free software, licensed under the GNU General Public License v2.
+# See /LICENSE for more information.
 #
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=headscale
 PKG_VERSION:=0.29.2
-PKG_RELEASE:=3
+PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/juanfont/headscale/tar.gz/v$(PKG_VERSION)?
@@ -35,7 +36,7 @@ define Package/headscale
   SUBMENU:=VPN
   TITLE:=Open source, self-hosted implementation of the Tailscale control server
   URL:=https://github.com/juanfont/headscale
-  DEPENDS:=$(GO_ARCH_DEPENDS) +ca-bundle
+  DEPENDS:=$(GO_ARCH_DEPENDS) @!mips @!mipsel +ca-bundle
 endef
 
 define Package/headscale/description
@@ -45,17 +46,11 @@ endef
 
 define Package/headscale/conffiles
 /etc/config/headscale
-/etc/headscale/acl.hujson
-/etc/headscale/db.sqlite
-/etc/headscale/noise_private.key
-/etc/headscale/derp_server_private.key
+/etc/headscale/
 endef
 
 define Package/headscale/install
-	$(call GoPackage/Package/Install/Bin,$(PKG_INSTALL_DIR))
-
-	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/usr/bin/headscale $(1)/usr/bin/
+	$(call GoPackage/Package/Install/Bin,$(1))
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/headscale.init $(1)/etc/init.d/headscale

@@ -50,6 +50,10 @@ jobs:
             arch: armsr-armv8-openwrt-24.10
           - label: aarch64_cortex-a53-24.10-ipk
             arch: mediatek-filogic-openwrt-24.10
+          - label: aarch64_cortex-a72-24.10-ipk
+            arch: bcm27xx-bcm2711-openwrt-24.10
+          - label: aarch64_cortex-a76-24.10-ipk
+            arch: bcm27xx-bcm2712-openwrt-24.10
           # OpenWrt 25.12 / master (.apk)
           - label: x86_64-25.12-apk
             arch: x86-64-openwrt-25.12
@@ -60,6 +64,12 @@ jobs:
           - label: aarch64_cortex-a53-snapshot-apk
             arch: mediatek-filogic-master
             pkg_arch: aarch64_cortex-a53
+          - label: aarch64_cortex-a72-25.12-apk
+            arch: bcm27xx-bcm2711-openwrt-25.12
+            pkg_arch: aarch64_cortex-a72
+          - label: aarch64_cortex-a76-25.12-apk
+            arch: bcm27xx-bcm2712-openwrt-25.12
+            pkg_arch: aarch64_cortex-a76
 
     steps:
       - name: Free runner disk space
